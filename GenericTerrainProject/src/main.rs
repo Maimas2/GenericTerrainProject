@@ -6,12 +6,18 @@ extern crate glfw;
 extern crate gl_loader;
 
 use glfw::{Action, Context, Key::self};
-use gl::types::*;
+use gl::{types::*};
 use std::{collections::HashMap, f32::consts::PI, ffi::CString};
 
 pub mod terrain_gen;
 
-const CHUNK_WORLD_SIZE: f32 = 4.;
+const CHUNK_WORLD_SIZE: f32 = 16.;
+const RENDER_DISTANCE: i32 = 4;
+
+const CAMERA_SPEED: f32 = 0.04;
+const CAMERA_TURN_SPEED: f32 = 0.002;
+
+const LOD_MEASURE: u32 = 3;
 
 struct ButtonsHeld {
     w: bool,
@@ -47,14 +53,20 @@ struct MeshData {
     pub _raw_data: terrain_gen::MeshRawData
 }
 impl MeshData {
-    pub unsafe fn bind_mesh(&self) {
+    pub fn bind_mesh(&self) {
         unsafe { gl::BindVertexArray(self.vao) };
     }
 
-    pub unsafe fn draw_mesh(&self) {
+    pub fn draw_mesh(&self) {
         unsafe {
             self.bind_mesh();
             gl::DrawArrays(gl::TRIANGLES, 0, (self.num_tris*3) as i32);
+        }
+    }
+
+    pub fn unload(&self) {
+        unsafe {
+            gl::DeleteBuffers(1, &self.vao);
         }
     }
 }
@@ -98,10 +110,6 @@ fn construct_mesh_from_raw(raw_mesh: terrain_gen::MeshRawData) -> MeshData {
     }
 }
 
-const CAMERA_SPEED: f32 = 0.004;
-const CAMERA_TURN_SPEED: f32 = 0.002;
-
-// const VERTICES: [GLuint; 6] = [0, 1, 2, 0, 1, 3];
 
 fn compile_shader(src: &str, ty: GLenum) -> GLuint {
     let shader;
@@ -191,12 +199,50 @@ fn handle_movement(camera_position: &mut glm::Vector3<f32>, camera_direction: &T
     }
 }
 
-fn redo_chunks_loaded(position: [i32; 2], current_chunks_loaded: &HashMap<[i32; 2], MeshData>) {
+fn get_lod_by_distance(distance: u32) {
+    if distance 
+}
 
+fn redo_chunks_loaded(position: [i32; 2], current_chunks_loaded: &mut HashMap<[i32; 2], MeshData>) {
+    // Must store indices to delete separately so there's not double borrowing in the for loop
+    let mut indices_to_remove: Vec<[i32; 2]> = vec![];
+
+    // Loop over all loaded chunks and delete meshes of that are out of range, note indices
+    for (index, mesh) in current_chunks_loaded.iter() {
+        if (std::cmp::max((index[0] - position[0]).abs(), (index[1] - position[1]).abs())) > RENDER_DISTANCE {
+            mesh.unload();
+            indices_to_remove.push(*index);
+            // println!("Unloaded chunk at {:?}", index)
+        }
+    }
+
+    // Remove chunks from the HashMap
+    for index in indices_to_remove {
+        current_chunks_loaded.remove(&index);
+    }
+
+    // Check for chunks that need to be loaded
+    // Inefficient as FUCK, don't worry about it
+    for x in position[0]-RENDER_DISTANCE..position[0]+RENDER_DISTANCE {
+        for y in position[1]-RENDER_DISTANCE..position[1]+RENDER_DISTANCE {
+            match current_chunks_loaded.get(&[x, y]) {
+                None => {
+                    current_chunks_loaded.insert([x, y], construct_mesh_from_raw(terrain_gen::generate_mesh(
+                        1,
+                        [x, y],
+                        CHUNK_WORLD_SIZE,
+                        LOD_MEASURE
+                    )));
+                    // println!("Loaded chunk at [{}, {}]", x, y)
+                },
+                Some(_ignore_me) => ()
+            }
+        }
+    }
 }
 
 fn main() {
-    let mut camera_position: glm::Vector3<f32> = glm::vec3(-2., 0., 0.);
+    let mut camera_position: glm::Vector3<f32> = glm::vec3(0., 2., 0.);
     let mut camera_direction: ThetaPhi = ThetaPhi { theta: 0., phi: 0.5*PI };
 
     let mut last_mouse_pos: [f32; 2] = [0., 0.];
@@ -227,22 +273,24 @@ fn main() {
 
     gl::load_with(|symbol| gl_loader::get_proc_address(symbol) as *const _);
 
-    glfw.set_swap_interval(glfw::SwapInterval::None);
+    glfw.set_swap_interval(glfw::SwapInterval::Adaptive);
 
     let vertex_shader = compile_shader(&vs_src.into_boxed_str().to_owned(), gl::VERTEX_SHADER);
     let fragment_shader = compile_shader(&fs_src.into_boxed_str().to_owned(), gl::FRAGMENT_SHADER);
     let program = link_program(vertex_shader, fragment_shader);
 
-    for x in -4_i32..4 {
-        for y in -4_i32..4 {
-            let mesh_to_add = construct_mesh_from_raw(terrain_gen::generate_mesh(
-                1,
-                [x, y],
-                CHUNK_WORLD_SIZE
-            ));
-            current_chunks_loaded.insert([-x, -y], mesh_to_add);
-        }
-    }
+    // for x in -4_i32..4 {
+    //     for y in -4_i32..4 {
+    //         let mesh_to_add = construct_mesh_from_raw(terrain_gen::generate_mesh(
+    //             1,
+    //             [x, y],
+    //             CHUNK_WORLD_SIZE
+    //         ));
+    //         current_chunks_loaded.insert([x, y], mesh_to_add);
+    //     }
+    // }
+
+    redo_chunks_loaded([0, 0], &mut current_chunks_loaded);
 
     // Enable depth test
     unsafe {
@@ -251,10 +299,13 @@ fn main() {
 
     let mut _last_time: f64 = glfw.get_time();
 
+    let mut _current_time = glfw.get_time() as f32;
+
     while !window.should_close() {
         let (wwidth, wheight) = window.get_framebuffer_size();
 
-        let current_time = glfw.get_time() as f32;
+        // println!("{}", 1./(glfw.get_time()-_current_time as f64));
+        _current_time = glfw.get_time() as f32;
 
         unsafe { // Render prep: update opengl and transformation matrices
             gl::Clear(gl::COLOR_BUFFER_BIT | gl::DEPTH_BUFFER_BIT);
@@ -263,12 +314,12 @@ fn main() {
             gl::UseProgram(program);
 
             let position_index: i32 = gl::GetUniformLocation(program, CString::new("rotate").unwrap().as_ptr());
-            gl::Uniform1f(position_index, current_time);
+            gl::Uniform1f(position_index, _current_time);
 
             let x_stretch_index: i32 = gl::GetUniformLocation(program, CString::new("x_stretch").unwrap().as_ptr());
             gl::Uniform1f(x_stretch_index, (wwidth as f32) / (wheight as f32));
 
-            let perspective_matrix: glm::Matrix4<f32> = glm::ext::perspective(glm::radians(90.), 1., 0.1, 100.0);
+            let perspective_matrix: glm::Matrix4<f32> = glm::ext::perspective(glm::radians(90.), 1., 0.1, 1000.0);
 
             let perspective_atr: i32 = gl::GetUniformLocation(program, CString::new("perspective").unwrap().as_ptr());
             gl::UniformMatrix4fv(perspective_atr, 1, gl::FALSE, perspective_matrix.as_array().as_ptr().cast());
@@ -300,7 +351,7 @@ fn main() {
 
             // Do the actual rendering
             for (index, mesh_to_render) in &current_chunks_loaded {
-                let translate_matrix = glm::ext::translate(&identity_matrix, glm::Vector3::new(-index[0] as f32 * CHUNK_WORLD_SIZE, 0., -index[1] as f32 * CHUNK_WORLD_SIZE));
+                let translate_matrix = glm::ext::translate(&identity_matrix, glm::Vector3::new(index[0] as f32 * CHUNK_WORLD_SIZE, 0., index[1] as f32 * CHUNK_WORLD_SIZE));
                 gl::UniformMatrix4fv(final_transform_atr, 1, gl::FALSE, translate_matrix.as_array().as_ptr().cast());
                 mesh_to_render.draw_mesh();
             }
@@ -309,7 +360,7 @@ fn main() {
         let current_chunk_pos: [i32; 2] = [(camera_position.x / CHUNK_WORLD_SIZE).floor() as i32, (camera_position.z / CHUNK_WORLD_SIZE).floor() as i32];
         if last_chunk_occupied != current_chunk_pos {
             last_chunk_occupied = current_chunk_pos;
-            redo_chunks_loaded(last_chunk_occupied, &current_chunks_loaded);
+            redo_chunks_loaded(last_chunk_occupied, &mut current_chunks_loaded);
         }
 
         // GLFW and event management
@@ -358,7 +409,7 @@ fn handle_window_event(window: &mut glfw::Window, event: glfw::WindowEvent, curr
             camera_direction.theta -= dx * CAMERA_TURN_SPEED;
             camera_direction.phi -= dy * CAMERA_TURN_SPEED;
 
-            camera_direction.phi = camera_direction.phi.clamp(0., PI);
+            camera_direction.phi = camera_direction.phi.clamp(0.01, PI-0.01);
             camera_direction.theta %= 2.*PI;
 
             *last_mouse_pos = [xpos, ypos];
