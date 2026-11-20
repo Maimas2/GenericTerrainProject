@@ -12,12 +12,12 @@ use std::{collections::HashMap, f32::consts::PI, ffi::CString};
 pub mod terrain_gen;
 
 const CHUNK_WORLD_SIZE: f32 = 16.;
-const RENDER_DISTANCE: i32 = 4;
+const RENDER_DISTANCE: i32 = 3; // Not the true render distance per se, but more so a measure of how the chunk quality decreases with distance
 
 const CAMERA_SPEED: f32 = 0.04;
 const CAMERA_TURN_SPEED: f32 = 0.002;
 
-const LOD_MEASURE: u32 = 3;
+const LOD: u32 = 5; // Only the LOD for the nearest RENDER_DISTANCE chunks, then beyond that it decreases
 
 struct ButtonsHeld {
     w: bool,
@@ -50,6 +50,7 @@ struct MeshData {
     pub _vbo: u32,
     pub _ebo: u32,
     pub num_tris: u32,
+    pub lod: u32,
     pub _raw_data: terrain_gen::MeshRawData
 }
 impl MeshData {
@@ -105,11 +106,11 @@ fn construct_mesh_from_raw(raw_mesh: terrain_gen::MeshRawData) -> MeshData {
         vao,
         _vbo: vbo,
         _ebo: ebo,
+        lod: raw_mesh.lod,
         num_tris: (raw_mesh.points.len() / 3) as u32,
         _raw_data: raw_mesh
     }
 }
-
 
 fn compile_shader(src: &str, ty: GLenum) -> GLuint {
     let shader;
@@ -199,8 +200,8 @@ fn handle_movement(camera_position: &mut glm::Vector3<f32>, camera_direction: &T
     }
 }
 
-fn get_lod_by_distance(distance: u32) {
-    if distance 
+fn get_lod_by_distance(distance: i32) -> i32 {
+    std::cmp::max(-1, (LOD as i32) - distance/RENDER_DISTANCE)
 }
 
 fn redo_chunks_loaded(position: [i32; 2], current_chunks_loaded: &mut HashMap<[i32; 2], MeshData>) {
@@ -209,7 +210,7 @@ fn redo_chunks_loaded(position: [i32; 2], current_chunks_loaded: &mut HashMap<[i
 
     // Loop over all loaded chunks and delete meshes of that are out of range, note indices
     for (index, mesh) in current_chunks_loaded.iter() {
-        if (std::cmp::max((index[0] - position[0]).abs(), (index[1] - position[1]).abs())) > RENDER_DISTANCE {
+        if get_lod_by_distance(std::cmp::max((index[0] - position[0]).abs(), (index[1] - position[1]).abs())) != mesh.lod as i32 {
             mesh.unload();
             indices_to_remove.push(*index);
             // println!("Unloaded chunk at {:?}", index)
@@ -223,15 +224,15 @@ fn redo_chunks_loaded(position: [i32; 2], current_chunks_loaded: &mut HashMap<[i
 
     // Check for chunks that need to be loaded
     // Inefficient as FUCK, don't worry about it
-    for x in position[0]-RENDER_DISTANCE..position[0]+RENDER_DISTANCE {
-        for y in position[1]-RENDER_DISTANCE..position[1]+RENDER_DISTANCE {
+    for x in position[0]-RENDER_DISTANCE*4..position[0]+RENDER_DISTANCE*4 {
+        for y in position[1]-RENDER_DISTANCE*4..position[1]+RENDER_DISTANCE*4 {
             match current_chunks_loaded.get(&[x, y]) {
                 None => {
                     current_chunks_loaded.insert([x, y], construct_mesh_from_raw(terrain_gen::generate_mesh(
                         1,
                         [x, y],
                         CHUNK_WORLD_SIZE,
-                        LOD_MEASURE
+                        std::cmp::max(0, get_lod_by_distance(std::cmp::max((x - position[0]).abs(), (y - position[1]).abs()))) as u32
                     )));
                     // println!("Loaded chunk at [{}, {}]", x, y)
                 },

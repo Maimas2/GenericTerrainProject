@@ -1,10 +1,13 @@
-use noise::{NoiseFn, OpenSimplex};
+use noise::{HybridMulti, NoiseFn, OpenSimplex};
 
 #[derive(Debug)]
 pub struct MeshRawData {
     pub points: Vec<f32>,
     pub indices: Vec<u32>,
+    pub lod: u32
 }
+
+const MASTER_NOISE_SCALING: f64 = 0.02;
 
 fn calculate_normal(points: [[f32; 3]; 3]) -> [f32; 3] {
     let vec_ab = [
@@ -28,12 +31,14 @@ pub fn generate_test_mesh() -> MeshRawData {
             0., 0.5, -0.5,   1., 1., 0.,   0., 0., 1.,
             0., -0.5, 0.5,   1., 1., 0.,   0., 0., 1.,
         ],
-        indices: vec![0, 1, 2, 0, 1, 3]
+        indices: vec![0, 1, 2, 0, 1, 3],
+        lod: 0
     }
 }
 
 pub fn generate_mesh(noise_seed: u32, chunk_pos: [i32; 2], chunk_size: f32, lod: u32) -> MeshRawData {
-    let noise_object: OpenSimplex = OpenSimplex::new(noise_seed);
+    let noise_object: HybridMulti<OpenSimplex> = HybridMulti::<OpenSimplex>::new(noise_seed);
+    // let noise_object: OpenSimplex = OpenSimplex::new(noise_seed);
 
     let chunk_offset: [f64; 2] = [chunk_pos[0] as f64 * chunk_size as f64, chunk_pos[1] as f64 * chunk_size as f64];
 
@@ -41,26 +46,26 @@ pub fn generate_mesh(noise_seed: u32, chunk_pos: [i32; 2], chunk_size: f32, lod:
     let size_measure: usize = 2_usize.pow(lod) + 1;
     let inv_size_measure: f32 = chunk_size / (2_f32.powf(lod as f32));
 
-    let noise_scaling: f64 = 4. / chunk_size as f64;
+    let noise_scaling: f64 = MASTER_NOISE_SCALING * 4. / chunk_size as f64;
 
     for x in 0..size_measure {
         raw_points.push(Vec::new());
         for y in 0..size_measure {
             let arg: [f64; 2] = [((x as f64) * (inv_size_measure as f64) + chunk_offset[0]) * noise_scaling, ((y as f64) * (inv_size_measure as f64) + chunk_offset[1]) * noise_scaling];
 
-            let mut val = noise_object.get(arg) * 0.5;
+            let mut val = noise_object.get(arg) * 4.;
 
-            val += noise_object.get([arg[0] * 2., arg[1] * 2.]) * 0.25;
-            val += noise_object.get([arg[0] * 4., arg[1] * 4.]) * 0.125;
-            val += noise_object.get([arg[0] * 8., arg[1] * 8.]) * 0.0625;
-            val += noise_object.get([arg[0] * 16., arg[1] * 16.]) * 0.0625;
+            // val += noise_object.get([arg[0] * 2., arg[1] * 2.]) * 0.25;
+            // val += noise_object.get([arg[0] * 4., arg[1] * 4.]) * 0.125;
+            // val += noise_object.get([arg[0] * 8., arg[1] * 8.]) * 0.0625;
+            // val += noise_object.get([arg[0] * 16., arg[1] * 16.]) * 0.0625;
             
             raw_points.get_mut(x).unwrap().push(val as f32);
         }
     }
 
     let mut mesh_point_data: Vec<f32> = Vec::new();
-
+    
     for x in 0..size_measure {
         for y in 0..size_measure {
             let temp_points: [f32; 3] = [(x as f32) * inv_size_measure, raw_points[x][y] * 0.2 * chunk_size, (y as f32) * inv_size_measure];
@@ -154,7 +159,8 @@ pub fn generate_mesh(noise_seed: u32, chunk_pos: [i32; 2], chunk_size: f32, lod:
     
     MeshRawData {
         points: actual_to_return,
-        indices: mesh_index_data
+        indices: mesh_index_data,
+        lod
         // indices: vec![0, 1, 3, 0, 2, 3]
     }
 }
