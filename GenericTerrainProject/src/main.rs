@@ -13,7 +13,7 @@ pub mod terrain_gen;
 
 const CHUNK_WORLD_SIZE: f32 = 16.;
 const RENDER_DISTANCE: i32 = 3; // Not the true render distance per se, but more so a measure of how the chunk quality decreases with distance
-const MAX_CHUNKS_PER_FRAME: u32 = 8;
+const MAX_CHUNKS_PER_FRAME: u32 = 12; // Based on my system
 
 const CAMERA_SPEED: f32 = 0.12;
 const CAMERA_TURN_SPEED: f32 = 0.002;
@@ -58,7 +58,7 @@ struct MeshData {
     pub _vbo: u32,
     pub _ebo: u32,
     pub num_tris: u32,
-    pub lod: u32,
+    pub _lod: u32,
     pub _raw_data: terrain_gen::MeshRawData
 }
 impl MeshData {
@@ -114,7 +114,7 @@ fn construct_mesh_from_raw(raw_mesh: terrain_gen::MeshRawData) -> MeshData {
         vao,
         _vbo: vbo,
         _ebo: ebo,
-        lod: raw_mesh.lod,
+        _lod: raw_mesh.lod,
         num_tris: (raw_mesh.points.len() / 3) as u32,
         _raw_data: raw_mesh
     }
@@ -222,7 +222,7 @@ fn _redo_chunks_loaded(position: [i32; 2], current_chunks_loaded: &mut HashMap<[
 
     // Loop over all loaded chunks and delete meshes of that are out of range, note indices
     for (index, mesh) in current_chunks_loaded.iter() {
-        if get_lod_by_distance(std::cmp::max((index[0] - position[0]).abs(), (index[1] - position[1]).abs())) != mesh.lod as i32 {
+        if get_lod_by_distance(std::cmp::max((index[0] - position[0]).abs(), (index[1] - position[1]).abs())) != mesh._lod as i32 {
             mesh.unload();
             indices_to_remove.push(*index);
             // println!("Unloaded chunk at {:?}", index);
@@ -305,11 +305,20 @@ fn main() {
         let mut thread_current_chunks: HashMap<[i32; 2], u32> = HashMap::new();
 
         'main_thread_loop: loop {
-            for rr in 0..LOD*RENDER_DISTANCE as u32 + 3 {
+            thread_current_chunks.iter().for_each(|(index, _lod)| {
+                let taxicab_distance = std::cmp::max((index[0] - thread_last_position[0]).abs(), (index[1] - thread_last_position[1]).abs());
+                if get_lod_by_distance(taxicab_distance) < 0 {
+                    thread_to_main_sender.send(
+                        ThreadToMainMessage::Delete(*index)
+                    ).unwrap();
+                }
+            });
+
+            for rr in 0..LOD*(RENDER_DISTANCE as u32 + 1)  {
                 let r: i32 = rr as i32; // Why can't you cast i32 to u32 by default????
                 for x in thread_last_position[0]-(r+1)..thread_last_position[0]+(r+1) {
                     for y in thread_last_position[1]-(r+1)..thread_last_position[1]+(r+1) {
-                        let taxicab_distance = std::cmp::max((x + thread_last_position[0]).abs(), (y + thread_last_position[1]).abs());
+                        let taxicab_distance = std::cmp::max((x - thread_last_position[0]).abs(), (y - thread_last_position[1]).abs());
                         if taxicab_distance != r { continue; }
                         let intended_lod: i32 = get_lod_by_distance(taxicab_distance);
                         match thread_current_chunks.get(&[x, y]) {
@@ -441,8 +450,10 @@ fn main() {
                         // println!("Add {:?}", index);
                     },
                     ThreadToMainMessage::Delete(index) => {
-                        current_chunks_loaded.remove(&index).unwrap().unload(); // Free opengl data
-                        // println!("Delete {:?}", index);
+                        if let Some(chunk) = current_chunks_loaded.remove(&index) {
+                            chunk.unload();
+                            // println!("Delete {:?}", index);
+                        }
                     },
                     ThreadToMainMessage::Update(index, raw_mesh) => {
                         current_chunks_loaded.get(&index).unwrap().unload(); // Free opengl data
