@@ -7,17 +7,24 @@ extern crate gl_loader;
 
 use glfw::{Action, Context, Key::self};
 use gl::{types::*};
-use std::{collections::HashMap, f32::consts::PI, ffi::CString};
+use std::{collections::HashMap, f32::consts::PI, ffi::CString, sync::{Mutex, mpsc}, thread};
 
 pub mod terrain_gen;
 
 const CHUNK_WORLD_SIZE: f32 = 16.;
 const RENDER_DISTANCE: i32 = 3; // Not the true render distance per se, but more so a measure of how the chunk quality decreases with distance
+const MAX_CHUNKS_PER_FRAME: u32 = 8;
 
-const CAMERA_SPEED: f32 = 0.04;
+const CAMERA_SPEED: f32 = 0.12;
 const CAMERA_TURN_SPEED: f32 = 0.002;
 
 const LOD: u32 = 5; // Only the LOD for the nearest RENDER_DISTANCE chunks, then beyond that it decreases
+
+enum ThreadToMainMessage {
+    Delete([i32; 2]),
+    Add([i32; 2], terrain_gen::MeshRawData),
+    Update([i32; 2], terrain_gen::MeshRawData),
+}
 
 struct ButtonsHeld {
     w: bool,
@@ -26,6 +33,7 @@ struct ButtonsHeld {
     d: bool,
     space: bool,
     shift: bool,
+    c: bool,
 }
 
 // Represents a facing direction in 3d space using the theta-phi orientation you learned in 259
@@ -201,10 +209,14 @@ fn handle_movement(camera_position: &mut glm::Vector3<f32>, camera_direction: &T
 }
 
 fn get_lod_by_distance(distance: i32) -> i32 {
-    std::cmp::max(-1, (LOD as i32) - distance/RENDER_DISTANCE)
+    std::cmp::max(-1, (LOD as i32) - (distance-2)/RENDER_DISTANCE)
+
+    // std::cmp::max(-1, (LOD as i32) - ((distance/RENDER_DISTANCE) as f32).sqrt().floor() as i32)
+    // (LOD as i32) - ((distance as f64 + 1.).log2().floor() as i32)
 }
 
-fn redo_chunks_loaded(position: [i32; 2], current_chunks_loaded: &mut HashMap<[i32; 2], MeshData>) {
+// This funciton shouldn't be called at all, logic was moved to the other thread
+fn _redo_chunks_loaded(position: [i32; 2], current_chunks_loaded: &mut HashMap<[i32; 2], MeshData>) {
     // Must store indices to delete separately so there's not double borrowing in the for loop
     let mut indices_to_remove: Vec<[i32; 2]> = vec![];
 
@@ -213,7 +225,7 @@ fn redo_chunks_loaded(position: [i32; 2], current_chunks_loaded: &mut HashMap<[i
         if get_lod_by_distance(std::cmp::max((index[0] - position[0]).abs(), (index[1] - position[1]).abs())) != mesh.lod as i32 {
             mesh.unload();
             indices_to_remove.push(*index);
-            // println!("Unloaded chunk at {:?}", index)
+            // println!("Unloaded chunk at {:?}", index);
         }
     }
 
@@ -224,8 +236,8 @@ fn redo_chunks_loaded(position: [i32; 2], current_chunks_loaded: &mut HashMap<[i
 
     // Check for chunks that need to be loaded
     // Inefficient as FUCK, don't worry about it
-    for x in position[0]-RENDER_DISTANCE*4..position[0]+RENDER_DISTANCE*4 {
-        for y in position[1]-RENDER_DISTANCE*4..position[1]+RENDER_DISTANCE*4 {
+    for x in position[0]-RENDER_DISTANCE..position[0]+RENDER_DISTANCE {
+        for y in position[1]-RENDER_DISTANCE..position[1]+RENDER_DISTANCE {
             match current_chunks_loaded.get(&[x, y]) {
                 None => {
                     current_chunks_loaded.insert([x, y], construct_mesh_from_raw(terrain_gen::generate_mesh(
@@ -248,10 +260,13 @@ fn main() {
 
     let mut last_mouse_pos: [f32; 2] = [0., 0.];
 
-    let mut current_buttons_held: ButtonsHeld = ButtonsHeld { w: false, a: false, s: false, d: false, space: false, shift: false };
+    let mut current_buttons_held: ButtonsHeld = ButtonsHeld { w: false, a: false, s: false, d: false, space: false, shift: false, c: false };
 
-    let mut last_chunk_occupied: [i32; 2] = [0, 0];
+    let mut _last_chunk_occupied: [i32; 2] = [0, 0];
+    // let mut current_chunks_loaded: Mutex<HashMap<[i32; 2], MeshData>> = Mutex::<HashMap<[i32; 2], MeshData>>::new(HashMap::new());
     let mut current_chunks_loaded: HashMap<[i32; 2], MeshData> = HashMap::new();
+
+    let mut _chunk_data_to_construct: Mutex<Vec<([i32; 2], terrain_gen::MeshRawData)>> = Mutex::<Vec<([i32; 2], terrain_gen::MeshRawData)>>::new(vec![]);
 
     let vs_src: String = std::fs::read_to_string("./data/shaders/vs.glsl").unwrap();
     let fs_src: String = std::fs::read_to_string("./data/shaders/fs.glsl").unwrap();
@@ -259,9 +274,9 @@ fn main() {
     let mut glfw = glfw::init(glfw::fail_on_errors).unwrap();
 
     glfw.window_hint(glfw::WindowHint::Samples(Some(4)));
-    glfw.window_hint(glfw::WindowHint::Maximized(true));
+    // glfw.window_hint(glfw::WindowHint::Maximized(true));
 
-    let (mut window, events) = glfw.create_window(600, 600, "Yay GLFW", glfw::WindowMode::Windowed)
+    let (mut window, events) = glfw.create_window(1600, 800, "Yay GLFW", glfw::WindowMode::Windowed)
         .expect("Failed to create GLFW window.");
 
     window.set_key_polling(true);
@@ -280,18 +295,66 @@ fn main() {
     let fragment_shader = compile_shader(&fs_src.into_boxed_str().to_owned(), gl::FRAGMENT_SHADER);
     let program = link_program(vertex_shader, fragment_shader);
 
-    // for x in -4_i32..4 {
-    //     for y in -4_i32..4 {
-    //         let mesh_to_add = construct_mesh_from_raw(terrain_gen::generate_mesh(
-    //             1,
-    //             [x, y],
-    //             CHUNK_WORLD_SIZE
-    //         ));
-    //         current_chunks_loaded.insert([x, y], mesh_to_add);
-    //     }
-    // }
+    let (thread_to_main_sender, thread_to_main_receiver) = mpsc::channel();
+    let (main_to_thread_sender, main_to_thread_receiver) = mpsc::channel();
 
-    redo_chunks_loaded([0, 0], &mut current_chunks_loaded);
+    // All the separate thread logic is stored here lol
+    thread::spawn(move || {
+        let mut thread_last_position: [i32; 2] = main_to_thread_receiver.recv().unwrap();
+
+        let mut thread_current_chunks: HashMap<[i32; 2], u32> = HashMap::new();
+
+        'main_thread_loop: loop {
+            for rr in 0..LOD*RENDER_DISTANCE as u32 + 3 {
+                let r: i32 = rr as i32; // Why can't you cast i32 to u32 by default????
+                for x in thread_last_position[0]-(r+1)..thread_last_position[0]+(r+1) {
+                    for y in thread_last_position[1]-(r+1)..thread_last_position[1]+(r+1) {
+                        let taxicab_distance = std::cmp::max((x + thread_last_position[0]).abs(), (y + thread_last_position[1]).abs());
+                        if taxicab_distance != r { continue; }
+                        let intended_lod: i32 = get_lod_by_distance(taxicab_distance);
+                        match thread_current_chunks.get(&[x, y]) {
+                            None => {
+                                if intended_lod < 0 { return; }
+                                let _ = thread_to_main_sender.send(
+                                    ThreadToMainMessage::Add(
+                                        [x, y],
+                                        terrain_gen::generate_mesh(1, [x, y], CHUNK_WORLD_SIZE, intended_lod as u32)
+                                    )
+                                );
+                                thread_current_chunks.insert([x, y], intended_lod as u32);
+                            },
+                            Some(chunk_lod) => {
+                                if intended_lod < 0 {
+                                    thread_to_main_sender.send(
+                                        ThreadToMainMessage::Delete([x, y])
+                                    ).unwrap();
+                                } else if intended_lod as u32 != *chunk_lod {
+                                    let _ = thread_to_main_sender.send(
+                                        ThreadToMainMessage::Update(
+                                            [x, y],
+                                            terrain_gen::generate_mesh(1, [x, y], CHUNK_WORLD_SIZE, *chunk_lod)
+                                        )
+                                    );
+                                    thread_current_chunks.insert([x, y], *chunk_lod);
+                                }
+                            }
+                        }
+                    }
+                    if let Ok(index) = main_to_thread_receiver.try_recv() {
+                        thread_last_position = index;
+                        println!("Thread received new chunk mid-check: {:?}", thread_last_position);
+                        continue 'main_thread_loop;
+                    }
+                }
+            }
+            
+            thread_last_position = main_to_thread_receiver.recv().expect("");
+            println!("Thread received new chunk: {:?}", thread_last_position);
+        }
+    });
+    main_to_thread_sender.send([0, 0]).expect("What the error");
+
+    // redo_chunks_loaded([0, 0], &mut current_chunks_loaded);
 
     // Enable depth test
     unsafe {
@@ -320,7 +383,7 @@ fn main() {
             let x_stretch_index: i32 = gl::GetUniformLocation(program, CString::new("x_stretch").unwrap().as_ptr());
             gl::Uniform1f(x_stretch_index, (wwidth as f32) / (wheight as f32));
 
-            let perspective_matrix: glm::Matrix4<f32> = glm::ext::perspective(glm::radians(90.), 1., 0.1, 1000.0);
+            let perspective_matrix: glm::Matrix4<f32> = glm::ext::perspective(glm::radians(if current_buttons_held.c { 30. } else { 90. }), 1., 0.1, 1000.0);
 
             let perspective_atr: i32 = gl::GetUniformLocation(program, CString::new("perspective").unwrap().as_ptr());
             gl::UniformMatrix4fv(perspective_atr, 1, gl::FALSE, perspective_matrix.as_array().as_ptr().cast());
@@ -359,9 +422,39 @@ fn main() {
         }
 
         let current_chunk_pos: [i32; 2] = [(camera_position.x / CHUNK_WORLD_SIZE).floor() as i32, (camera_position.z / CHUNK_WORLD_SIZE).floor() as i32];
-        if last_chunk_occupied != current_chunk_pos {
-            last_chunk_occupied = current_chunk_pos;
-            redo_chunks_loaded(last_chunk_occupied, &mut current_chunks_loaded);
+        // if last_chunk_occupied != current_chunk_pos {
+        //     last_chunk_occupied = current_chunk_pos;
+        //     redo_chunks_loaded(last_chunk_occupied, &mut current_chunks_loaded);
+        // }
+        if _last_chunk_occupied != current_chunk_pos {
+            main_to_thread_sender.send(current_chunk_pos).expect("What the error");
+            _last_chunk_occupied = current_chunk_pos;
+        }
+
+        // Load up to MAX_CHUNKS_PER_FRAME per frame
+        for _ in 0..MAX_CHUNKS_PER_FRAME {
+            if let Ok(chunk_msg) = thread_to_main_receiver.try_recv() {
+                match chunk_msg {
+                    ThreadToMainMessage::Add(index, raw_mesh) => {
+                        let mesh_obj = construct_mesh_from_raw(raw_mesh);
+                        current_chunks_loaded.insert(index, mesh_obj);
+                        // println!("Add {:?}", index);
+                    },
+                    ThreadToMainMessage::Delete(index) => {
+                        current_chunks_loaded.remove(&index).unwrap().unload(); // Free opengl data
+                        // println!("Delete {:?}", index);
+                    },
+                    ThreadToMainMessage::Update(index, raw_mesh) => {
+                        current_chunks_loaded.get(&index).unwrap().unload(); // Free opengl data
+                        // println!("Update {:?}", index);
+
+                        let mesh_obj = construct_mesh_from_raw(raw_mesh);
+                        current_chunks_loaded.insert(index, mesh_obj);
+                    }
+                }
+            } else {
+                break;
+            }
         }
 
         // GLFW and event management
@@ -394,6 +487,8 @@ fn handle_window_event(window: &mut glfw::Window, event: glfw::WindowEvent, curr
             current_buttons_held.space = action != Action::Release;
         } else if _key == glfw::Key::LeftShift {
             current_buttons_held.shift = action != Action::Release;
+        } else if _key == glfw::Key::C {
+            current_buttons_held.c = action != Action::Release;
         }
     }
 

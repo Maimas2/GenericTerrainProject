@@ -1,4 +1,4 @@
-use noise::{HybridMulti, NoiseFn, OpenSimplex};
+use noise::{HybridMulti, NoiseFn, OpenSimplex, Worley};
 
 #[derive(Debug)]
 pub struct MeshRawData {
@@ -7,6 +7,7 @@ pub struct MeshRawData {
     pub lod: u32
 }
 
+// const MASTER_NOISE_SCALING: f64 = 0.3;
 const MASTER_NOISE_SCALING: f64 = 0.02;
 
 fn calculate_normal(points: [[f32; 3]; 3]) -> [f32; 3] {
@@ -39,6 +40,7 @@ pub fn generate_test_mesh() -> MeshRawData {
 pub fn generate_mesh(noise_seed: u32, chunk_pos: [i32; 2], chunk_size: f32, lod: u32) -> MeshRawData {
     let noise_object: HybridMulti<OpenSimplex> = HybridMulti::<OpenSimplex>::new(noise_seed);
     // let noise_object: OpenSimplex = OpenSimplex::new(noise_seed);
+    // let noise_object: Worley = Worley::new(noise_seed);
 
     let chunk_offset: [f64; 2] = [chunk_pos[0] as f64 * chunk_size as f64, chunk_pos[1] as f64 * chunk_size as f64];
 
@@ -53,7 +55,7 @@ pub fn generate_mesh(noise_seed: u32, chunk_pos: [i32; 2], chunk_size: f32, lod:
         for y in 0..size_measure {
             let arg: [f64; 2] = [((x as f64) * (inv_size_measure as f64) + chunk_offset[0]) * noise_scaling, ((y as f64) * (inv_size_measure as f64) + chunk_offset[1]) * noise_scaling];
 
-            let mut val = noise_object.get(arg) * 4.;
+            let val = noise_object.get(arg) * 5.;
 
             // val += noise_object.get([arg[0] * 2., arg[1] * 2.]) * 0.25;
             // val += noise_object.get([arg[0] * 4., arg[1] * 4.]) * 0.125;
