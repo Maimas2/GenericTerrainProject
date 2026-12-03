@@ -9,7 +9,7 @@ in float height;
 void main() {
     out_color = vec4(v_color, 1.0);
     // out_color = vec4(out_normal, 1.0);
-    out_color.xyz *= (height/16.)+0.8;
+    out_color.xyz *= (max(height, -10.)/16.)+0.8;
     
     out_color *= abs(dot(out_normal, cam_direction*vec3(1., 0., 1.)))*0.5 + 0.5;
     // out_color *= abs(dot(out_normal, cam_direction))*0.5 + 0.5;

@@ -255,7 +255,7 @@ fn _redo_chunks_loaded(position: [i32; 2], current_chunks_loaded: &mut HashMap<[
 }
 
 fn main() {
-    let mut camera_position: glm::Vector3<f32> = glm::vec3(0., 2., 0.);
+    let mut camera_position: glm::Vector3<f32> = glm::vec3(0., 20., 0.);
     let mut camera_direction: ThetaPhi = ThetaPhi { theta: 0., phi: 0.5*PI };
 
     let mut last_mouse_pos: [f32; 2] = [0., 0.];
@@ -274,7 +274,7 @@ fn main() {
     let mut glfw = glfw::init(glfw::fail_on_errors).unwrap();
 
     glfw.window_hint(glfw::WindowHint::Samples(Some(4)));
-    // glfw.window_hint(glfw::WindowHint::Maximized(true));
+    glfw.window_hint(glfw::WindowHint::Maximized(true));
 
     let (mut window, events) = glfw.create_window(1600, 800, "Yay GLFW", glfw::WindowMode::Windowed)
         .expect("Failed to create GLFW window.");
@@ -341,24 +341,24 @@ fn main() {
                                     let _ = thread_to_main_sender.send(
                                         ThreadToMainMessage::Update(
                                             [x, y],
-                                            terrain_gen::generate_mesh(1, [x, y], CHUNK_WORLD_SIZE, *chunk_lod)
+                                            terrain_gen::generate_mesh(1, [x, y], CHUNK_WORLD_SIZE, intended_lod as u32)
                                         )
                                     );
-                                    thread_current_chunks.insert([x, y], *chunk_lod);
+                                    thread_current_chunks.insert([x, y], intended_lod as u32);
                                 }
                             }
                         }
                     }
                     if let Ok(index) = main_to_thread_receiver.try_recv() {
                         thread_last_position = index;
-                        println!("Thread received new chunk mid-check: {:?}", thread_last_position);
+                        // println!("Thread received new chunk mid-check: {:?}", thread_last_position);
                         continue 'main_thread_loop;
                     }
                 }
             }
             
-            thread_last_position = main_to_thread_receiver.recv().expect("");
-            println!("Thread received new chunk: {:?}", thread_last_position);
+            thread_last_position = main_to_thread_receiver.recv().expect("Oops");
+            // println!("Thread received new chunk: {:?}", thread_last_position);
         }
     });
     main_to_thread_sender.send([0, 0]).expect("What the error");
@@ -456,8 +456,10 @@ fn main() {
                         }
                     },
                     ThreadToMainMessage::Update(index, raw_mesh) => {
-                        current_chunks_loaded.get(&index).unwrap().unload(); // Free opengl data
-                        // println!("Update {:?}", index);
+                        if let Some(chunk) = current_chunks_loaded.remove(&index) {
+                            chunk.unload();
+                            // println!("Delete {:?}", index);
+                        }
 
                         let mesh_obj = construct_mesh_from_raw(raw_mesh);
                         current_chunks_loaded.insert(index, mesh_obj);
