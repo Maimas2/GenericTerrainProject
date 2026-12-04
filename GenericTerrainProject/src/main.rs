@@ -1,4 +1,4 @@
-// GPLv3
+// GPLv3 with additional conditions, see https://alex-seltzer.com/LICENSE
 
 // Snippets taken from https://github.com/rust-windowing/gl-rs/blob/master/gl/examples/triangle.rs for shader compilation
 // These snippets available under the Apache v2.0 License, which can be found at http://www.apache.org/licenses/
@@ -20,7 +20,7 @@ const MAX_CHUNKS_PER_FRAME: u32 = 1200; // Based on my system (Lie!) I found tha
 const CAMERA_SPEED: f32 = 0.3; // Distance per frame
 const CAMERA_TURN_SPEED: f32 = 0.002; // Radians per piexel of mouse movement
 
-const LOD: u32 = 5; // Only the LOD for the nearest RENDER_DISTANCE chunks, then beyond that it decreases
+const LOD: u32 = 6; // Only the LOD for the nearest RENDER_DISTANCE chunks, then beyond that it decreases
 
 // Represents an action on one chunk, either adds a new chunk, updates a new one with a new LOD, or outright deletes it
 enum ThreadToMainMessage {

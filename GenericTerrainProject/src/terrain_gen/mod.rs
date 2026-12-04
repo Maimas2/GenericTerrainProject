@@ -1,6 +1,6 @@
-// GPLv3
+// GPLv3 with additional conditions, see https://alex-seltzer.com/LICENSE
 
-use noise::{HybridMulti, NoiseFn, OpenSimplex, Worley};
+use noise::{HybridMulti, NoiseFn, OpenSimplex};
 
 // --------------- TRAIT + STRUCT DEFS -------------------
 
@@ -283,6 +283,7 @@ pub fn generate_mesh(noise_seed: u32, chunk_pos: [i32; 2], chunk_size: f32, lod:
         let calcd_normal: [f32; 3] = calculate_normal([point_1, point_2, point_3]);
         
         // Substitue the normal into the buffer
+        #[allow(clippy::needless_range_loop)]
         for p in 0..3 {
             for ii in 0..3 {
                 *actual_to_return.get_mut((i*3+p)*9+6+ii).unwrap() = calcd_normal[ii];

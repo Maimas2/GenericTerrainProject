@@ -1,4 +1,4 @@
-// GPLv3
+// GPLv3 with additional conditions, see https://alex-seltzer.com/LICENSE
 
 #version 330 core
 
