@@ -209,48 +209,16 @@ fn handle_movement(camera_position: &mut glm::Vector3<f32>, camera_direction: &T
 }
 
 fn get_lod_by_distance(distance: i32) -> i32 {
-    std::cmp::max(-1, (LOD as i32) - (distance-2)/RENDER_DISTANCE)
-
-    // std::cmp::max(-1, (LOD as i32) - ((distance/RENDER_DISTANCE) as f32).sqrt().floor() as i32)
-    // (LOD as i32) - ((distance as f64 + 1.).log2().floor() as i32)
-}
-
-// This funciton shouldn't be called at all, logic was moved to the other thread
-fn _redo_chunks_loaded(position: [i32; 2], current_chunks_loaded: &mut HashMap<[i32; 2], MeshData>) {
-    // Must store indices to delete separately so there's not double borrowing in the for loop
-    let mut indices_to_remove: Vec<[i32; 2]> = vec![];
-
-    // Loop over all loaded chunks and delete meshes of that are out of range, note indices
-    for (index, mesh) in current_chunks_loaded.iter() {
-        if get_lod_by_distance(std::cmp::max((index[0] - position[0]).abs(), (index[1] - position[1]).abs())) != mesh._lod as i32 {
-            mesh.unload();
-            indices_to_remove.push(*index);
-            // println!("Unloaded chunk at {:?}", index);
-        }
-    }
-
-    // Remove chunks from the HashMap
-    for index in indices_to_remove {
-        current_chunks_loaded.remove(&index);
-    }
-
-    // Check for chunks that need to be loaded
-    // Inefficient as FUCK, don't worry about it
-    for x in position[0]-RENDER_DISTANCE..position[0]+RENDER_DISTANCE {
-        for y in position[1]-RENDER_DISTANCE..position[1]+RENDER_DISTANCE {
-            match current_chunks_loaded.get(&[x, y]) {
-                None => {
-                    current_chunks_loaded.insert([x, y], construct_mesh_from_raw(terrain_gen::generate_mesh(
-                        1,
-                        [x, y],
-                        CHUNK_WORLD_SIZE,
-                        std::cmp::max(0, get_lod_by_distance(std::cmp::max((x - position[0]).abs(), (y - position[1]).abs()))) as u32
-                    )));
-                    // println!("Loaded chunk at [{}, {}]", x, y)
-                },
-                Some(_ignore_me) => ()
-            }
-        }
+    let tmp = std::cmp::max(-1, (LOD as i32) - (distance-2)/RENDER_DISTANCE);
+    // if tmp < -10 {
+    //     -1
+    // } else 
+    if tmp < -5 {
+        0
+    } else if tmp < 0 {
+        1
+    } else {
+        tmp.max(0)
     }
 }
 
@@ -296,6 +264,9 @@ fn main() {
     let (thread_to_main_sender, thread_to_main_receiver) = mpsc::channel();
     let (main_to_thread_sender, main_to_thread_receiver) = mpsc::channel();
 
+    // Randomize the world each run based on the system clock
+    let rng_seed: u128 = std::time::SystemTime::now().duration_since(std::time::SystemTime::UNIX_EPOCH).unwrap().as_millis();
+
     // All the separate thread logic is stored here lol
     thread::spawn(move || {
         let mut thread_last_position: [i32; 2] = main_to_thread_receiver.recv().unwrap();
@@ -312,7 +283,7 @@ fn main() {
                 }
             });
 
-            for rr in 0..LOD*(RENDER_DISTANCE as u32 + 1)  {
+            for rr in 0..LOD*(RENDER_DISTANCE as u32 + 10)  {
                 let r: i32 = rr as i32; // Why can't you cast i32 to u32 by default????
                 for x in thread_last_position[0]-(r+1)..thread_last_position[0]+(r+1) {
                     for y in thread_last_position[1]-(r+1)..thread_last_position[1]+(r+1) {
@@ -325,7 +296,7 @@ fn main() {
                                 let _ = thread_to_main_sender.send(
                                     ThreadToMainMessage::Add(
                                         [x, y],
-                                        terrain_gen::generate_mesh(1, [x, y], CHUNK_WORLD_SIZE, intended_lod as u32)
+                                        terrain_gen::generate_mesh(rng_seed as u32, [x, y], CHUNK_WORLD_SIZE, intended_lod as u32)
                                     )
                                 );
                                 thread_current_chunks.insert([x, y], intended_lod as u32);
@@ -339,7 +310,7 @@ fn main() {
                                     let _ = thread_to_main_sender.send(
                                         ThreadToMainMessage::Update(
                                             [x, y],
-                                            terrain_gen::generate_mesh(1, [x, y], CHUNK_WORLD_SIZE, intended_lod as u32)
+                                            terrain_gen::generate_mesh(rng_seed as u32, [x, y], CHUNK_WORLD_SIZE, intended_lod as u32)
                                         )
                                     );
                                     thread_current_chunks.insert([x, y], intended_lod as u32);
@@ -347,10 +318,10 @@ fn main() {
                             }
                         }
                         if let Ok(index) = main_to_thread_receiver.try_recv() {
-                        thread_last_position = index;
-                        // println!("Thread received new chunk mid-check: {:?}", thread_last_position);
-                        continue 'main_thread_loop;
-                    }
+                            thread_last_position = index;
+                            // println!("Thread received new chunk mid-check: {:?}", thread_last_position);
+                            continue 'main_thread_loop;
+                        }
                     }
                 }
             }
@@ -384,13 +355,13 @@ fn main() {
 
             gl::UseProgram(program);
 
-            let position_index: i32 = gl::GetUniformLocation(program, CString::new("rotate").unwrap().as_ptr());
+            let position_index: i32 = gl::GetUniformLocation(program, CString::new("time").unwrap().as_ptr());
             gl::Uniform1f(position_index, _current_time);
 
             let x_stretch_index: i32 = gl::GetUniformLocation(program, CString::new("x_stretch").unwrap().as_ptr());
             gl::Uniform1f(x_stretch_index, (wwidth as f32) / (wheight as f32));
 
-            let perspective_matrix: glm::Matrix4<f32> = glm::ext::perspective(glm::radians(if current_buttons_held.c { 30. } else { 90. }), 1., 0.1, 1000.0);
+            let perspective_matrix: glm::Matrix4<f32> = glm::ext::perspective(glm::radians(if current_buttons_held.c { 30. } else { 90. }), 1., 0.1, 4000.0);
 
             let perspective_atr: i32 = gl::GetUniformLocation(program, CString::new("perspective").unwrap().as_ptr());
             gl::UniformMatrix4fv(perspective_atr, 1, gl::FALSE, perspective_matrix.as_array().as_ptr().cast());
@@ -429,10 +400,7 @@ fn main() {
         }
 
         let current_chunk_pos: [i32; 2] = [(camera_position.x / CHUNK_WORLD_SIZE).floor() as i32, (camera_position.z / CHUNK_WORLD_SIZE).floor() as i32];
-        // if last_chunk_occupied != current_chunk_pos {
-        //     last_chunk_occupied = current_chunk_pos;
-        //     redo_chunks_loaded(last_chunk_occupied, &mut current_chunks_loaded);
-        // }
+        
         if _last_chunk_occupied != current_chunk_pos {
             main_to_thread_sender.send(current_chunk_pos).expect("What the error");
             _last_chunk_occupied = current_chunk_pos;

@@ -66,31 +66,33 @@ impl Generatable for HillsGenerator {
         to_return += self.noice_func.get([position[0] * 2., position[1] * 2.]) * 0.25;
         to_return += self.noice_func.get([position[0] * 4., position[1] * 4.]) * 0.125;
         to_return += self.noice_func.get([position[0] * 8., position[1] * 8.]) * 0.0625;
-        to_return += self.noice_func.get([position[0] * 16., position[1] * 16.]) * 0.0625;
+        // to_return += self.noice_func.get([position[0] * 16., position[1] * 16.]) * 0.0625;
 
-        let color_mod: f64 = self.noice_func.get([position[0] * 3., position[1] * 3.]);
+        // let color_mod: f64 = self.noice_func.get([position[0] * 3., position[1] * 3.]);
 
         ColorHeight {
             height: to_return,
-            color: Color { color: [0., 0.8 + 0.2 * color_mod, 0.] }
+            color: Color { color: [0., 1., 0.] }
+            // color: Color { color: [0., 0.8 + 0.2 * color_mod, 0.] }
         }
     }
 }
 
-// A different form of terrain gen, not anything in particular, to use in biome switching
+// A different form of terrain gen, not anything in particular, to use in biome switching. Turned out similar to sand dunes I guess
 struct OtherGenerator {
-    noice_func: HybridMulti<OpenSimplex>,
+    noice_func: noise::Value,
 }
 impl OtherGenerator {
     // Convenience function to initialize an instance of the object
     pub fn init(noise_seed: u32) -> OtherGenerator {
-        OtherGenerator { noice_func: HybridMulti::<OpenSimplex>::new(noise_seed) }
+        OtherGenerator { noice_func: noise::Value::new(noise_seed) }
     }
 }
 impl Generatable for OtherGenerator {
     // Uses five octaves of noise 
     fn generate(&self, position: &[f64; 2]) -> ColorHeight {
-        let other_arg = [(position[0]*16.).floor()/16., (position[1]*16.).floor()/16.];
+        let other_arg = [position[0], position[1]];
+        // let other_arg = [(position[0]*16.).floor()/16., (position[1]*16.).floor()/16.];
 
         let mut to_return = self.noice_func.get(other_arg);
 
@@ -99,7 +101,7 @@ impl Generatable for OtherGenerator {
 
         ColorHeight {
             height: to_return * 0.1,
-            color: Color { color: [0.7, 0.7, 0.7] }
+            color: Color { color: [0.85, 0.85, 0.75] }
         }
     }
 }
@@ -108,7 +110,7 @@ impl Generatable for OtherGenerator {
 
 // const MASTER_NOISE_SCALING: f64 = 0.3;
 const MASTER_NOISE_SCALING: f64 = 0.02;
-const BIOME_NOISE_SCALING: f64 = 0.1;
+const BIOME_NOISE_SCALING: f64 = 0.3;
 const WATER_HEIGHT_LEVEL: f64 = -0.2;
 
 fn calculate_normal(points: [[f32; 3]; 3]) -> [f32; 3] {
@@ -161,9 +163,9 @@ pub fn generate_mesh(noise_seed: u32, chunk_pos: [i32; 2], chunk_size: f32, lod:
         for y in 0..size_measure {
             let normal_arg: [f64; 2] = [((x as f64) * (inv_size_measure as f64) + chunk_offset[0]) * noise_scaling, ((y as f64) * (inv_size_measure as f64) + chunk_offset[1]) * noise_scaling];
 
-            let biome_float = height_noise_object.get([normal_arg[0] * BIOME_NOISE_SCALING, normal_arg[1] * BIOME_NOISE_SCALING]) as f32;
+            let biome_float = height_noise_object.get([normal_arg[0] * BIOME_NOISE_SCALING, normal_arg[1] * BIOME_NOISE_SCALING]).abs() as f32;
             // let amount_hills = 1.;
-            let amount_hills = ((biome_float * 2.)-0.5).clamp(0., 1.) as f64;
+            let amount_hills = ((biome_float * 3.)-0.5).clamp(0., 1.) as f64;
 
             let mut construct_height = 0.;
             let mut constuct_color: Color = Color { color: [0., 0., 0.] };
