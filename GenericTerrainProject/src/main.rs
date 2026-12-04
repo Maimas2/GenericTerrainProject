@@ -7,15 +7,15 @@ extern crate gl_loader;
 
 use glfw::{Action, Context, Key::self};
 use gl::{types::*};
-use std::{collections::HashMap, f32::consts::PI, ffi::CString, sync::{Mutex, mpsc}, thread};
+use std::{collections::HashMap, f32::consts::PI, ffi::CString, sync::mpsc, thread};
 
 pub mod terrain_gen;
 
 const CHUNK_WORLD_SIZE: f32 = 16.;
 const RENDER_DISTANCE: i32 = 3; // Not the true render distance per se, but more so a measure of how the chunk quality decreases with distance
-const MAX_CHUNKS_PER_FRAME: u32 = 12; // Based on my system
+const MAX_CHUNKS_PER_FRAME: u32 = 1200; // Based on my system (Lie!)
 
-const CAMERA_SPEED: f32 = 0.12;
+const CAMERA_SPEED: f32 = 0.82;
 const CAMERA_TURN_SPEED: f32 = 0.002;
 
 const LOD: u32 = 5; // Only the LOD for the nearest RENDER_DISTANCE chunks, then beyond that it decreases
@@ -266,8 +266,6 @@ fn main() {
     // let mut current_chunks_loaded: Mutex<HashMap<[i32; 2], MeshData>> = Mutex::<HashMap<[i32; 2], MeshData>>::new(HashMap::new());
     let mut current_chunks_loaded: HashMap<[i32; 2], MeshData> = HashMap::new();
 
-    let mut _chunk_data_to_construct: Mutex<Vec<([i32; 2], terrain_gen::MeshRawData)>> = Mutex::<Vec<([i32; 2], terrain_gen::MeshRawData)>>::new(vec![]);
-
     let vs_src: String = std::fs::read_to_string("./data/shaders/vs.glsl").unwrap();
     let fs_src: String = std::fs::read_to_string("./data/shaders/fs.glsl").unwrap();
 
@@ -348,11 +346,11 @@ fn main() {
                                 }
                             }
                         }
-                    }
-                    if let Ok(index) = main_to_thread_receiver.try_recv() {
+                        if let Ok(index) = main_to_thread_receiver.try_recv() {
                         thread_last_position = index;
                         // println!("Thread received new chunk mid-check: {:?}", thread_last_position);
                         continue 'main_thread_loop;
+                    }
                     }
                 }
             }
@@ -441,7 +439,7 @@ fn main() {
         }
 
         // Load up to MAX_CHUNKS_PER_FRAME per frame
-        for _ in 0..MAX_CHUNKS_PER_FRAME {
+        for mut _i in 0..MAX_CHUNKS_PER_FRAME {
             if let Ok(chunk_msg) = thread_to_main_receiver.try_recv() {
                 match chunk_msg {
                     ThreadToMainMessage::Add(index, raw_mesh) => {

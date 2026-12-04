@@ -1,5 +1,8 @@
 use noise::{HybridMulti, NoiseFn, OpenSimplex, Worley};
 
+// --------------- TRAIT + STRUCT DEFS -------------------
+
+// Represents the raw mesh data generated, is passed to the renderer to be initialized into an OpenGL mesh
 #[derive(Debug)]
 pub struct MeshRawData {
     pub points: Vec<f32>,
@@ -7,8 +10,106 @@ pub struct MeshRawData {
     pub lod: u32
 }
 
+// Represents a color. Mainly for implementing operations for convenience
+struct Color {
+    pub color: [f64; 3],
+}
+impl std::ops::Add for Color {
+    type Output = Self;
+
+    fn add(self, rhs: Self) -> Self {
+        Color { color: [self.color[0] + rhs.color[0], self.color[1] + rhs.color[1], self.color[2] + rhs.color[2]] }
+    }
+}
+impl std::ops::AddAssign for Color {
+    fn add_assign(&mut self, rhs: Self) {
+        *self = Color { color: [self.color[0] + rhs.color[0], self.color[1] + rhs.color[1], self.color[2] + rhs.color[2]] };
+    }
+}
+impl std::ops::Mul<f64> for Color {
+    type Output = Self;
+    fn mul(self, rhs: f64) -> Self {
+        Color { color: [
+            self.color[0] * rhs,
+            self.color[1] * rhs,
+            self.color[2] * rhs,
+        ] }
+    }
+}
+
+// Represents both the height of a point and its color
+struct ColorHeight {
+    pub height: f64,
+    pub color: Color,
+}
+
+// Generatable structs can be used to generate terrain at a given point
+trait Generatable {
+    fn generate(&self, position: &[f64; 2]) -> ColorHeight;
+}
+
+// This generator produces rolling, uneven hills
+struct HillsGenerator {
+    noice_func: HybridMulti<OpenSimplex>,
+}
+impl HillsGenerator {
+    // Convenience function to initialize an instance of the object
+    pub fn init(noise_seed: u32) -> HillsGenerator {
+        HillsGenerator { noice_func: HybridMulti::<OpenSimplex>::new(noise_seed) }
+    }
+}
+impl Generatable for HillsGenerator {
+    // Uses five octaves of noise 
+    fn generate(&self, position: &[f64; 2]) -> ColorHeight {
+        let mut to_return = self.noice_func.get(*position);
+
+        to_return += self.noice_func.get([position[0] * 2., position[1] * 2.]) * 0.25;
+        to_return += self.noice_func.get([position[0] * 4., position[1] * 4.]) * 0.125;
+        to_return += self.noice_func.get([position[0] * 8., position[1] * 8.]) * 0.0625;
+        to_return += self.noice_func.get([position[0] * 16., position[1] * 16.]) * 0.0625;
+
+        let color_mod: f64 = self.noice_func.get([position[0] * 3., position[1] * 3.]);
+
+        ColorHeight {
+            height: to_return,
+            color: Color { color: [0., 0.8 + 0.2 * color_mod, 0.] }
+        }
+    }
+}
+
+// A different form of terrain gen, not anything in particular, to use in biome switching
+struct OtherGenerator {
+    noice_func: HybridMulti<OpenSimplex>,
+}
+impl OtherGenerator {
+    // Convenience function to initialize an instance of the object
+    pub fn init(noise_seed: u32) -> OtherGenerator {
+        OtherGenerator { noice_func: HybridMulti::<OpenSimplex>::new(noise_seed) }
+    }
+}
+impl Generatable for OtherGenerator {
+    // Uses five octaves of noise 
+    fn generate(&self, position: &[f64; 2]) -> ColorHeight {
+        let other_arg = [(position[0]*16.).floor()/16., (position[1]*16.).floor()/16.];
+
+        let mut to_return = self.noice_func.get(other_arg);
+
+        to_return += self.noice_func.get([other_arg[0] * 8., other_arg[1] * 8.]) * 0.625;
+        to_return += self.noice_func.get([other_arg[0] * 16., other_arg[1] * 16.]) * 0.3;
+
+        ColorHeight {
+            height: to_return * 0.1,
+            color: Color { color: [0.7, 0.7, 0.7] }
+        }
+    }
+}
+
+// --------------- GENERATION LOGIC -------------------
+
 // const MASTER_NOISE_SCALING: f64 = 0.3;
 const MASTER_NOISE_SCALING: f64 = 0.02;
+const BIOME_NOISE_SCALING: f64 = 0.1;
+const WATER_HEIGHT_LEVEL: f64 = -0.2;
 
 fn calculate_normal(points: [[f32; 3]; 3]) -> [f32; 3] {
     let vec_ab = [
@@ -40,7 +141,10 @@ pub fn generate_test_mesh() -> MeshRawData {
 pub fn generate_mesh(noise_seed: u32, chunk_pos: [i32; 2], chunk_size: f32, lod: u32) -> MeshRawData {
     let height_noise_object: HybridMulti<OpenSimplex> = HybridMulti::<OpenSimplex>::new(noise_seed);
     // let noise_object: OpenSimplex = OpenSimplex::new(noise_seed);
-    let color_noise_object: Worley = Worley::new(noise_seed);
+    let _color_noise_object: Worley = Worley::new(noise_seed);
+
+    let hills_gen: HillsGenerator = HillsGenerator::init(noise_seed);
+    let other_gen: OtherGenerator = OtherGenerator::init(noise_seed);
 
     let chunk_offset: [f64; 2] = [chunk_pos[0] as f64 * chunk_size as f64, chunk_pos[1] as f64 * chunk_size as f64];
 
@@ -55,31 +159,51 @@ pub fn generate_mesh(noise_seed: u32, chunk_pos: [i32; 2], chunk_size: f32, lod:
     for x in 0..size_measure {
         raw_points.push(Vec::new());
         for y in 0..size_measure {
-            let arg: [f64; 2] = [((x as f64) * (inv_size_measure as f64) + chunk_offset[0]) * noise_scaling, ((y as f64) * (inv_size_measure as f64) + chunk_offset[1]) * noise_scaling];
+            let normal_arg: [f64; 2] = [((x as f64) * (inv_size_measure as f64) + chunk_offset[0]) * noise_scaling, ((y as f64) * (inv_size_measure as f64) + chunk_offset[1]) * noise_scaling];
 
-            let mut val = height_noise_object.get(arg);
+            let biome_float = height_noise_object.get([normal_arg[0] * BIOME_NOISE_SCALING, normal_arg[1] * BIOME_NOISE_SCALING]) as f32;
+            // let amount_hills = 1.;
+            let amount_hills = ((biome_float * 2.)-0.5).clamp(0., 1.) as f64;
 
-            val += height_noise_object.get([arg[0] * 2., arg[1] * 2.]) * 0.25;
-            val += height_noise_object.get([arg[0] * 4., arg[1] * 4.]) * 0.125;
-            val += height_noise_object.get([arg[0] * 8., arg[1] * 8.]) * 0.0625;
-            val += height_noise_object.get([arg[0] * 16., arg[1] * 16.]) * 0.0625;
+            let mut construct_height = 0.;
+            let mut constuct_color: Color = Color { color: [0., 0., 0.] };
 
-            val *= 5.;
+            let zoomed_out_arg = [normal_arg[0] * 0.03, normal_arg[1] * 0.03];
+            let zoomed_out_height = height_noise_object.get(zoomed_out_arg) * 5.;
+            construct_height += zoomed_out_height;
+
+            let hills_output = hills_gen.generate(&normal_arg);
+
+            construct_height += hills_output.height * amount_hills;
+            constuct_color += hills_output.color * amount_hills;
+
+            let other_terrain_val = other_gen.generate(&normal_arg);
+
+            construct_height += other_terrain_val.height * (1.-amount_hills);
+            constuct_color += other_terrain_val.color * (1.-amount_hills);
+
+            construct_height *= 5.;
+
+            if construct_height < WATER_HEIGHT_LEVEL {
+                construct_height = WATER_HEIGHT_LEVEL;
+            }
+
+            if construct_height == WATER_HEIGHT_LEVEL {
+                constuct_color = Color { color: [0., 0., 0.] };
+            }
             
-            raw_points.get_mut(x).unwrap().push(val as f32);
+            raw_points.get_mut(x).unwrap().push(construct_height as f32);
 
-            
             let temp_points: [f32; 3] = [(x as f32) * inv_size_measure, raw_points[x][y] * 0.2 * chunk_size, (y as f32) * inv_size_measure];
-
-            let temp_color = color_noise_object.get([arg[0] * 1.5, arg[1] * 1.5]) as f32;
 
             mesh_point_data.push(temp_points[0]);
             mesh_point_data.push(temp_points[1]);
             mesh_point_data.push(temp_points[2]);
 
-            mesh_point_data.push(temp_color);
-            mesh_point_data.push(1.);
-            mesh_point_data.push(1.);
+            mesh_point_data.push(constuct_color.color[0] as f32);
+            mesh_point_data.push(constuct_color.color[1] as f32);
+            mesh_point_data.push(constuct_color.color[2] as f32);
+            // mesh_point_data.push(if construct_height == WATER_HEIGHT_LEVEL { 1. } else { 0. });
 
             // Temp holder normal data. To be overwritten after index creation.
             mesh_point_data.push(1.);
